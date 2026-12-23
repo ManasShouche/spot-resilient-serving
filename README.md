@@ -28,6 +28,9 @@ What I built:
 - **AWS harnesses** (`jobs/aws/`) for calibration, a real spot-interruption measurement,
   single-node and two-node evacuation tests, and a planner sweep. Each instance shuts
   itself down on a timer.
+- **Notice sources for AWS, GCP and Azure** (`kvevac/notice/`), behind one interface,
+  with mocks of each metadata server and auto-detection. Only AWS has run on real
+  hardware ([portability.md](docs/portability.md)).
 
 ## Results
 
@@ -60,6 +63,11 @@ Where the idea is weaker:
   reaches AUC 0.79 (recency: 0.59) yet closes only about a fifth of the gap to an
   oracle, and not significantly (C).
 
+The notice length depends on the cloud: about 120 s on AWS, a 30 s minimum on Azure,
+and on GCP either a best-effort 30 s or 150 s with a Preview option. At 30 s,
+evacuation recovers only 8–15% (S), so the method is mainly worth it on AWS and on GCP
+with the longer notice.
+
 Limitations: spot GPU capacity was never available, so the notice was measured on a CPU
 spot instance (notice timing is an EC2 property, not a GPU one). The "peer" was a CPU
 memory node serving RAM over NFS, not a surviving GPU server. Most hardware results are
@@ -78,6 +86,7 @@ Paper draft: [PDF](docs/paper/main.pdf) · [LaTeX](docs/paper/main.tex) · [Mark
 | [phase1c-results.md](docs/phase1c-results.md) | Related-work baselines and value at risk on the real trace (S) |
 | [calibration.md](docs/calibration.md), [phase2-results.md](docs/phase2-results.md) | L40S calibration and the spot-notice measurement (M, C) |
 | [phase3-design.md](docs/phase3-design.md), [phase3-results.md](docs/phase3-results.md) | Plugin design and GPU results, including the planner sweep (M) |
+| [portability.md](docs/portability.md) | Notice length on AWS, GCP and Azure; what a second engine (SGLang) would need |
 | [returnpred-results.md](docs/returnpred-results.md) | Learned return prediction (C) |
 | [field-update-2026-12.md](docs/field-update-2026-12.md) | Related work posted Oct–Dec 2026 and what it changes |
 | [notice-regimes.md](docs/notice-regimes.md) | First look: 0 / 30 / 120 s notices vs. limited write-behind (S) |

@@ -32,7 +32,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
-from kvevac.notice.imds import REAL_IMDS, Interruption, NoticeWatcher
+from kvevac.notice.imds import REAL_IMDS, Interruption, NoticeSource, NoticeWatcher
 from kvevac.vllm_plugin.core import FlushRequest, write_flush_request
 
 PAUSE_PATH = "/pause?mode=wait&clear_cache=false"
@@ -43,7 +43,8 @@ class SpotNoticeHandler:
     def __init__(self, *, imds_url: str = REAL_IMDS, vllm_url: str | None = None,
                  on_evacuate: EvacuationHook | None = None, log_path: Path | None = None,
                  poll_s: float = 1.0, timeout_s: float = 5.0,
-                 flush_control: Path | None = None, wake_model: str | None = None) -> None:
+                 flush_control: Path | None = None, wake_model: str | None = None,
+                 source: NoticeSource | None = None) -> None:
         self.vllm_url = vllm_url.rstrip("/") if vllm_url else None
         self.flush_control = flush_control
         self.wake_model = wake_model
@@ -54,7 +55,8 @@ class SpotNoticeHandler:
         self.timeline: list[dict] = []
         self.interrupted = threading.Event()
         self._lock = threading.Lock()
-        self.watcher = NoticeWatcher(imds_url, poll_s=poll_s, on_rebalance=self._rebalance,
+        self.watcher = NoticeWatcher(source or imds_url, poll_s=poll_s,
+                                     on_rebalance=self._rebalance,
                                      on_interruption=self._interruption)
 
     def _log(self, event: str, **fields: object) -> None:
@@ -71,7 +73,9 @@ class SpotNoticeHandler:
 
     def _interruption(self, interruption: Interruption) -> None:
         self._log("interruption_notice", action=interruption.action,
+                  provider=interruption.provider,
                   terminate_at=interruption.terminate_at.isoformat(),
+                  deadline_estimated=interruption.deadline_estimated,
                   notice_s=round(interruption.notice_s, 3))
         if self.flush_control:
             self._request_flush(interruption.terminate_at)
@@ -133,7 +137,14 @@ def main() -> None:
 
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--imds-url", default=REAL_IMDS)
+    parser.add_argument("--provider", choices=["aws", "gcp", "azure", "auto"], default="aws",
+                        help="cloud whose preemption notice to watch (gcp/azure: mock-tested "
+                             "only, see kvevac/notice/clouds.py)")
+    parser.add_argument("--imds-url", "--metadata-url", dest="imds_url",
+                        help="metadata server base URL (default: the provider's real one)")
+    parser.add_argument("--gcp-notice-duration-s", type=float, default=0.0,
+                        help="the VM's --preemption-notice-duration (0 or 120)")
+    parser.add_argument("--azure-vm-name", help="this VM's name (default: read from IMDS)")
     parser.add_argument("--vllm-url")
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--poll-s", type=float, default=1.0)
@@ -141,7 +152,11 @@ def main() -> None:
                         help="control file of the kvevac vLLM plugin (Phase 3)")
     parser.add_argument("--wake-model", help="model name for a 1-token wake-up request")
     args = parser.parse_args()
-    handler = SpotNoticeHandler(imds_url=args.imds_url, vllm_url=args.vllm_url,
+    from kvevac.notice.clouds import make_source
+    source = make_source(args.provider, args.imds_url,
+                         gcp_notice_duration_s=args.gcp_notice_duration_s,
+                         azure_vm_name=args.azure_vm_name)
+    handler = SpotNoticeHandler(source=source, vllm_url=args.vllm_url,
                                 log_path=args.log, poll_s=args.poll_s,
                                 flush_control=args.flush_control,
                                 wake_model=args.wake_model).start()
