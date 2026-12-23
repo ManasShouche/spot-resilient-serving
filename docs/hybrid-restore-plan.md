@@ -54,6 +54,21 @@ and attention's rising per-token cost. The GPU run measures both.
 
 ## GPU test (after the restore profile)
 
+Launcher: `jobs/aws/hybrid-restore.sh` (job: `jobs/aws/hybrid-restore-job.sh`). It uses the
+same two-node shape and safeguards as `restore-profile.sh`: the GPU node powers off and
+terminates after `MAX_MIN` (55) minutes, the memory node after `MAX_MIN + RETRY_MIN + 10`
+(80), both capped at 90, the memory node is terminated on exit, and there is a `cleanup`
+subcommand. Parameters: `HYB_TOKENS` (22000,59000), `HYB_SPLITS` (0,4,…,32), `HYB_LOAD_GBPS`
+(0,0.9: read-rate caps, 0 = uncapped; set them from the profile's measured rates) and
+`HYB_RUNS` (5). Malformed values are refused before anything launches.
+
+    AWS_REGION=us-east-1 HYB_LOAD_GBPS=0,0.9 bash jobs/aws/hybrid-restore.sh
+
+`tests/test_hybrid_restore_runner.py` builds the memory node's user-data, unpacks the code
+it ships and runs the GPU job end to end on CPU with a tiny random model. That dry run
+caught a crash that would have killed the first GPU run: the instance strips docstrings,
+and the bench built its `--help` text from its docstring.
+
 Same two-node setup as §2b (g6e L40S + r7i memory node over NFS, 8B bf16), 22k and 59k
 tokens, k ∈ {0, 4, …, 28, 32}, 5 repeats. About 40 minutes, roughly $2–4.
 
