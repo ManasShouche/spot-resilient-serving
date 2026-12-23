@@ -55,14 +55,16 @@ and attention's rising per-token cost. The GPU run measures both.
 ## GPU test (after the restore profile)
 
 Launcher: `jobs/aws/hybrid-restore.sh` (job: `jobs/aws/hybrid-restore-job.sh`). It uses the
-same two-node shape and safeguards as `restore-profile.sh`: the GPU node powers off and
-terminates after `MAX_MIN` (55) minutes, the memory node after `MAX_MIN + RETRY_MIN + 10`
-(80), both capped at 90, the memory node is terminated on exit, and there is a `cleanup`
-subcommand. Parameters: `HYB_TOKENS` (22000,59000), `HYB_SPLITS` (0,4,…,32), `HYB_LOAD_GBPS`
+same two-node shape, zone search and safeguards as `restore-profile.sh`: it walks every
+zone offering g6e.xlarge in us-east-2 then us-east-1 (memory node first, one GPU ask, memory
+node terminated at once if there is no GPU), every 5 minutes for up to an hour. The GPU node
+powers off and terminates after `MAX_MIN` (55) minutes, each memory node after
+`MAX_MIN + 10` (65), both capped at 90; memory nodes are terminated on exit, and there is a
+`cleanup` subcommand. Parameters: `HYB_TOKENS` (22000,59000), `HYB_SPLITS` (0,4,…,32), `HYB_LOAD_GBPS`
 (0,0.9: read-rate caps, 0 = uncapped; set them from the profile's measured rates) and
 `HYB_RUNS` (5). Malformed values are refused before anything launches.
 
-    AWS_REGION=us-east-1 HYB_LOAD_GBPS=0,0.9 bash jobs/aws/hybrid-restore.sh
+    HYB_LOAD_GBPS=0,0.9 bash jobs/aws/hybrid-restore.sh
 
 `tests/test_hybrid_restore_runner.py` builds the memory node's user-data, unpacks the code
 it ships and runs the GPU job end to end on CPU with a tiny random model. That dry run
