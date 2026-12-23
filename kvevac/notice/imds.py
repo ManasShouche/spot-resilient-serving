@@ -1,4 +1,4 @@
-"""EC2 Instance Metadata Service (IMDSv2) mock and a spot-notice watcher.
+"""EC2 Instance Metadata Service (IMDSv2) mock, the AWS notice source and a watcher.
 
 The watcher reads exactly the endpoints a production handler reads on EC2, so the
 same code runs against this mock locally and against the real IMDS when AWS FIS
@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Protocol
 
 REAL_IMDS = "http://169.254.169.254"
 TOKEN_PATH = "/latest/api/token"
@@ -139,32 +140,28 @@ class Interruption:
     action: str
     terminate_at: datetime
     observed_at: datetime
+    provider: str = "aws"
+    deadline_estimated: bool = False
+    """True when the provider gives no termination time and `terminate_at` is our
+    estimate from documented notice and shutdown durations (GCP)."""
 
     @property
     def notice_s(self) -> float:
         return (self.terminate_at - self.observed_at).total_seconds()
 
 
-class NoticeWatcher:
-    """Polls IMDS and fires callbacks once per signal. AWS suggests polling every 5 s;
-    a shorter interval recovers more of the notice window."""
+class AwsImdsSource:
+    """EC2 spot signals from IMDSv2: rebalance recommendation and instance action."""
 
-    def __init__(self, base_url: str = REAL_IMDS, *, poll_s: float = 1.0,
-                 on_rebalance: Callable[[datetime], None] | None = None,
-                 on_interruption: Callable[[Interruption], None] | None = None,
-                 token_ttl_s: int = 21_600, timeout_s: float = 1.0) -> None:
+    provider = "aws"
+
+    def __init__(self, base_url: str = REAL_IMDS, *, token_ttl_s: int = 21_600,
+                 timeout_s: float = 1.0) -> None:
         self.base_url = base_url.rstrip("/")
-        self.poll_s = poll_s
-        self.on_rebalance = on_rebalance
-        self.on_interruption = on_interruption
         self.token_ttl_s = token_ttl_s
         self.timeout_s = timeout_s
         self._token: str | None = None
         self._token_expiry = 0.0
-        self._seen_rebalance = False
-        self._seen_action = False
-        self._stop = threading.Event()
-        self._thread: threading.Thread | None = None
 
     def _fetch_token(self) -> str:
         if self._token and time.monotonic() < self._token_expiry - 60:
@@ -190,28 +187,71 @@ class NoticeWatcher:
                 return None
             raise
 
+    def poll_rebalance(self) -> datetime | None:
+        body = self._get(REBALANCE_PATH)
+        return parse_iso(body["noticeTime"]) if body else None
+
+    def poll_interruption(self) -> Interruption | None:
+        body = self._get(ACTION_PATH)
+        if not body:
+            return None
+        return Interruption(body["action"], parse_iso(body["time"]), datetime.now(UTC))
+
+
+class NoticeSource(Protocol):
+    """A cloud's preemption signal. Implementations: AwsImdsSource here, and
+    GcpMetadataSource / AzureScheduledEventsSource in kvevac.notice.clouds."""
+
+    provider: str
+
+    def poll_rebalance(self) -> datetime | None:
+        """An early, best-effort warning (AWS only), or None."""
+
+    def poll_interruption(self) -> Interruption | None:
+        """The preemption notice once it exists, else None."""
+
+
+class NoticeWatcher:
+    """Polls a notice source and fires callbacks once per signal. AWS suggests polling
+    every 5 s; a shorter interval recovers more of the notice window.
+
+    `source` is a NoticeSource, or a URL for EC2 IMDS (the original interface)."""
+
+    def __init__(self, source: str | NoticeSource = REAL_IMDS, *, poll_s: float = 1.0,
+                 on_rebalance: Callable[[datetime], None] | None = None,
+                 on_interruption: Callable[[Interruption], None] | None = None,
+                 timeout_s: float = 1.0) -> None:
+        self.source = AwsImdsSource(source, timeout_s=timeout_s) if isinstance(source, str) \
+            else source
+        self.poll_s = poll_s
+        self.on_rebalance = on_rebalance
+        self.on_interruption = on_interruption
+        self._seen_rebalance = False
+        self._seen_action = False
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+
     def poll_once(self) -> None:
         if not self._seen_rebalance:
-            body = self._get(REBALANCE_PATH)
-            if body:
+            noticed = self.source.poll_rebalance()
+            if noticed:
                 self._seen_rebalance = True
                 if self.on_rebalance:
-                    self.on_rebalance(parse_iso(body["noticeTime"]))
+                    self.on_rebalance(noticed)
         if not self._seen_action:
-            body = self._get(ACTION_PATH)
-            if body:
+            interruption = self.source.poll_interruption()
+            if interruption:
                 self._seen_action = True
                 if self.on_interruption:
-                    self.on_interruption(Interruption(body["action"], parse_iso(body["time"]),
-                                                      datetime.now(UTC)))
+                    self.on_interruption(interruption)
 
     def start(self) -> NoticeWatcher:
         def loop() -> None:
             while not self._stop.is_set() and not self._seen_action:
                 try:
                     self.poll_once()
-                except (urllib.error.URLError, TimeoutError, OSError):
-                    pass  # IMDS hiccup: keep polling
+                except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
+                    pass  # metadata hiccup or a malformed body: keep polling
                 self._stop.wait(self.poll_s)
 
         self._thread = threading.Thread(target=loop, daemon=True)
