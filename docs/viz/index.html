@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spending the spot notice: an interactive look at the results</title>
+<meta name="description" content="What happens to agent sessions' KV cache when a spot GPU node gets its two-minute reclaim notice, drawn from measured and simulated results.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="viz-root">
+<header class="top">
+  <div class="wrap">
+    <div class="topbar">
+      <span class="eyebrow">spot-resilient-serving · results explorer</span>
+      <button id="theme" class="ghost" type="button" aria-label="Switch light or dark theme">Dark</button>
+    </div>
+    <h1>Spending the spot notice</h1>
+    <p class="lede">When a spot GPU node is reclaimed, the KV cache of every idle agent session on
+      it disappears, and each session's next turn pays a full re-prefill. EC2 gives about two
+      minutes' warning. This page shows, from the project's own run files, how much of that
+      cache can leave in time, whether restoring it beats recomputing it, and where the idea is
+      weaker than it sounds.</p>
+    <div class="legend-prov" aria-label="How each number was obtained">
+      <span class="prov m">M</span> measured on AWS hardware
+      <span class="prov c">C</span> simulated with constants measured on hardware
+      <span class="prov s">S</span> simulated
+    </div>
+    <div class="tiles" id="tiles"></div>
+  </div>
+</header>
+
+<main class="wrap">
+
+<section id="notice">
+  <h2><span class="prov m">M</span> The notice, drawn to scale</h2>
+  <p class="note">One real EC2 spot interruption, and two evacuations by the vLLM plugin, on a
+    shared clock that starts when the interruption notice arrives. Press play to run the clock.</p>
+  <div class="controls">
+    <button id="play" type="button" class="primary">Play</button>
+    <span class="readout" id="clock" aria-live="polite">t = 0 s</span>
+  </div>
+  <div class="chart" id="chart-notice"></div>
+  <p class="caption" id="cap-notice"></p>
+  <details><summary>Table view</summary><div id="table-notice"></div></details>
+</section>
+
+<section id="sweep">
+  <h2><span class="prov m">M</span> When not everything fits: does the order matter?</h2>
+  <p class="note">The planner sweep throttled the link to the memory node so only part of a
+    node's session KV could leave before the deadline. On each of 10 node snapshots taken from
+    the real AgentX trace, five orders were run on an L40S. A policy earns credit only for
+    sessions that really came back, and only where restoring beats recomputing.</p>
+  <div class="chart" id="chart-sweep"></div>
+  <p class="caption" id="cap-sweep"></p>
+  <details><summary>Table view</summary><div id="table-sweep"></div></details>
+
+  <h3>Replay one flush</h3>
+  <p class="note">Each bar is one policy's flush, sessions in the order it sent them. Filled
+    parts reached the memory node before the deadline.</p>
+  <div class="controls" id="replay-controls"></div>
+  <div class="chart" id="chart-replay"></div>
+  <p class="caption" id="cap-replay"></p>
+</section>
+
+<section id="restore">
+  <h2><span class="prov m">M</span> <span class="prov c">C</span> Restore or recompute?</h2>
+  <p class="note">Saving KV only helps if reading it back is faster than rebuilding it. The
+    curve is the prefill time fitted to the L40S calibration run; the line is a restore at the
+    chosen read-back rate. Dots are measured first-token times.</p>
+  <div class="controls">
+    <label>Read-back rate <input id="bw" type="range" min="-1.4" max="1.3" step="0.001" value="-0.046"></label>
+    <span class="readout" id="bw-out"></span>
+    <label>Prefill speed <input id="pf" type="range" min="-2" max="2" step="0.01" value="0"></label>
+    <span class="readout" id="pf-out"></span>
+    <button id="reset-cm" type="button" class="ghost">Reset to measured</button>
+  </div>
+  <div class="chart" id="chart-cost"></div>
+  <p class="caption" id="cap-cost"></p>
+  <h3>Every measured restore</h3>
+  <div class="chart" id="chart-ratio"></div>
+  <p class="caption" id="cap-ratio"></p>
+  <details><summary>Table view</summary><div id="table-restore"></div></details>
+</section>
+
+<section id="fleet">
+  <h2><span class="prov c">C</span> Across a fleet: benefit against network cost</h2>
+  <p class="note">The discrete-event simulator replays real AgentX sessions on a fleet of
+    8B/L40S nodes with constants from the calibration run, then reclaims nodes. Each policy is
+    compared with plain recompute on the same seeds. Continuous replication recovers more, but it
+    copies KV all the time; evacuation only moves data when a notice arrives.</p>
+  <div class="controls" id="fleet-controls"></div>
+  <div class="chart" id="chart-fleet"></div>
+  <p class="caption" id="cap-fleet"></p>
+  <details><summary>Table view</summary><div id="table-fleet"></div></details>
+</section>
+
+<section id="limits">
+  <h2>What this does not show</h2>
+  <ul class="limits">
+    <li>Spot GPU capacity was never available, so the notice was measured once, on a CPU spot
+      instance. Notice timing is an EC2 property, but it is still one run.</li>
+    <li>The "peer" was a CPU memory node serving RAM over NFS, not a surviving GPU server.</li>
+    <li>Most hardware results are single runs. The 24B restore speed-up changed model, GPU and
+      quantization at once, so it cannot be credited to model size.</li>
+    <li>Which sessions will return is the open problem. A learned predictor (AUC 0.79) closes only
+      about a fifth of the gap to an oracle, and not significantly.</li>
+  </ul>
+  <p class="note">Paper draft, code and every run file: <a id="repo-link" href="https://github.com/ManasShouche/spot-resilient-serving">github.com/ManasShouche/spot-resilient-serving</a>.
+    This page is generated from <code>results/</code> by <code>scripts/build_viz.py</code> and needs no server.</p>
+</section>
+
+</main>
+<div id="tip" class="tip" role="tooltip" hidden></div>
+</div>
+<script src="data.js"></script>
+<script src="costmodel.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

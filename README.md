@@ -75,6 +75,12 @@ single runs.
 
 Paper draft: [PDF](docs/paper/main.pdf) · [LaTeX](docs/paper/main.tex) · [Markdown](docs/paper/draft.md)
 
+**Interactive results explorer:** [manasshouche.github.io/spot-resilient-serving/viz](https://manasshouche.github.io/spot-resilient-serving/viz/)
+([source](docs/viz/)). It replays the measured notice and flushes to scale, lets you step
+through every planner-sweep flush, moves the restore-vs-recompute crossover with the
+read-back rate, and plots fleet policies against their network cost. It is a static page
+built from `results/` by `scripts/build_viz.py`; it also works opened straight from disk.
+
 ## Documents
 
 | Doc | Contents |
@@ -127,6 +133,7 @@ kvevac/vllm_plugin/       deadline write-back for vLLM's tiered KV offload
 jobs/aws/                 AWS runners (single node, two node, planner sweep)
 results/                  every result the docs and paper cite
 scripts/figures.py        SVG figures from results JSON
+scripts/build_viz.py      data for the results explorer (docs/viz/)
 ```
 
 ## Scope
