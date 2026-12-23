@@ -25,19 +25,19 @@ def test_scripts_parse() -> None:
 
 
 def test_user_data_fits_and_carries_the_caps(tmp_path) -> None:
-    result = build(tmp_path, MAX_MIN="50", RETRY_MIN="20", RPROF_RUNS="3")
+    result = build(tmp_path, MAX_MIN="50", RPROF_RUNS="3")
     assert result.returncode == 0, result.stderr
     text = (tmp_path / "peer.sh").read_text()
     subprocess.run(["bash", "-n", str(tmp_path / "peer.sh")], check=True)
     assert len(gzip.compress(text.encode(), 9)) < 16384
-    assert 'MAX_MIN="80"' in text  # 50 + 20 + 10
+    assert 'MAX_MIN="60"' in text  # 50 + 10
     assert 'shutdown -h "+$MAX_MIN"' in text
     assert 'RAM_GB="24"' in text and "iperf3 -s -D" in text
     assert 'RPROF_RUNS="3"' in text
 
 
 def test_caps_over_90_minutes_are_refused(tmp_path) -> None:
-    result = build(tmp_path, MAX_MIN="80", RETRY_MIN="15")  # memory node would be 105
+    result = build(tmp_path, MAX_MIN="85")  # memory node would be 95
     assert result.returncode != 0 and "max 90" in result.stdout
 
 
