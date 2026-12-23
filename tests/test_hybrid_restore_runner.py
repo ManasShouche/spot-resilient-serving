@@ -41,20 +41,20 @@ def test_scripts_parse() -> None:
 
 
 def test_user_data_fits_and_carries_caps_and_parameters(tmp_path) -> None:
-    result = build(tmp_path, MAX_MIN="50", RETRY_MIN="20", HYB_RUNS="3",
+    result = build(tmp_path, MAX_MIN="50", HYB_RUNS="3",
                    HYB_LOAD_GBPS="0,1.5,3", HYB_SPLITS="0,16,32")
     assert result.returncode == 0, result.stderr
     text = (tmp_path / "peer.sh").read_text()
     subprocess.run(["bash", "-n", str(tmp_path / "peer.sh")], check=True)
     assert len(gzip.compress(text.encode(), 9)) < 16384
-    assert 'MAX_MIN="80"' in text  # 50 + 20 + 10
+    assert 'MAX_MIN="60"' in text  # 50 + 10
     assert 'shutdown -h "+$MAX_MIN"' in text
     assert 'HYB_RUNS="3"' in text and 'HYB_LOAD_GBPS="0,1.5,3"' in text
     assert 'HYB_SPLITS="0,16,32"' in text
 
 
 def test_caps_over_90_minutes_are_refused(tmp_path) -> None:
-    result = build(tmp_path, MAX_MIN="80", RETRY_MIN="15")
+    result = build(tmp_path, MAX_MIN="85")  # memory node would be 95
     assert result.returncode != 0 and "max 90" in result.stdout
 
 
@@ -63,6 +63,13 @@ def test_caps_over_90_minutes_are_refused(tmp_path) -> None:
 def test_malformed_parameters_are_refused(tmp_path, var, val) -> None:
     result = build(tmp_path, **{var: val})
     assert result.returncode != 0 and var in result.stderr
+
+
+def test_searches_every_zone_like_the_restore_profile() -> None:
+    text = SCRIPT.read_text()
+    assert 'REGIONS="${REGIONS:-${AWS_REGION:-us-east-2 us-east-1}}"' in text
+    assert "describe-instance-type-offerings" in text and "try_zone" in text
+    assert "SUBNET_ID=" in text and "RETRY_MIN=0" in text  # one GPU ask per zone
 
 
 def test_unknown_subcommand() -> None:
@@ -98,3 +105,55 @@ echo "STATUS $?"
     assert summary["outputs_matched"] == "3/3"
     assert "outputs matched 3/3" in r.stdout
     assert not (tier / "hybrid-store").exists()  # cleaned off the memory node
+
+
+FAKE_AWS = r'''#!/usr/bin/env python3
+"""Just enough of the aws CLI for the zone search: no memory-node capacity anywhere."""
+import json, os, sys
+args = sys.argv[1:]
+log = os.environ["FAKE_LOG"]
+region = args[args.index("--region") + 1] if "--region" in args else os.environ.get("AWS_DEFAULT_REGION")
+with open(log, "a") as f:
+    f.write(json.dumps({"region": region, "args": args[:2]}) + "\n")
+op = " ".join(args[:2])
+if op == "ec2 describe-instances":
+    print("None")
+elif op == "service-quotas get-service-quota":
+    print("0" if region == os.environ.get("FAKE_LOW_QUOTA") else "8")
+elif op == "ec2 describe-instance-type-offerings":
+    print(f"{region}a\t{region}b")
+elif op == "ec2 describe-subnets":
+    print(f"{region}a\tsubnet-{region}a\n{region}b\tsubnet-{region}b\n{region}c\tsubnet-{region}c")
+elif op == "ssm get-parameter":
+    print("ami-123")
+elif op == "ec2 run-instances":
+    sys.stderr.write("An error occurred (InsufficientInstanceCapacity)\n")
+    sys.exit(254)
+else:
+    sys.stderr.write(f"fake aws: unexpected {args}\n")
+    sys.exit(2)
+'''
+
+
+@pytest.mark.parametrize("low_quota", ["", "us-east-2"])
+def test_zone_search_walks_every_offered_zone_then_gives_up(tmp_path, low_quota) -> None:
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    aws = bindir / "aws"
+    aws.write_text(FAKE_AWS)
+    aws.chmod(0o755)
+    log = tmp_path / "aws.log"
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "FAKE_LOG": str(log),
+           "FAKE_LOW_QUOTA": low_quota, "SEARCH_MIN": "0", "RETRY_EVERY_S": "0",
+           "KVEVAC_RUNS": str(tmp_path / "runs")}
+    env.pop("AWS_REGION", None)
+    r = subprocess.run(["bash", str(SCRIPT)], cwd=ROOT, capture_output=True, text=True,
+                       env=env, timeout=120)
+    assert r.returncode != 0
+    assert "no L40S in any zone" in r.stdout and "nothing is left running" in r.stdout
+    tried = [ln for ln in r.stdout.splitlines() if "no r7i.xlarge in" in ln]
+    expected = ["us-east-1a", "us-east-1b"] if low_quota else \
+        ["us-east-2a", "us-east-2b", "us-east-1a", "us-east-1b"]
+    assert [ln.split(" in ")[1].split(":")[0] for ln in tried] == expected  # c isn't offered
+    if low_quota:
+        assert "skipping us-east-2" in r.stdout
