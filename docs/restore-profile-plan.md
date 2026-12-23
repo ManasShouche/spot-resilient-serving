@@ -128,11 +128,17 @@ first attempt followed by a full rerun stays under $6.
 - It then runs `kvevac-aws.sh` with `KVEVAC_JOB=planner`. That hook unpacks the code
   and sources `jobs/aws/restore-profile-job.sh` as `planner_job.sh`.
 - Both instances use shutdown behaviour `terminate` and their own shutdown timers. The
-  memory-node cap is `MAX_MIN + RETRY_MIN + 10`, and either cap over 90 minutes is
-  refused. The script terminates the memory node on exit.
+  memory-node cap is `MAX_MIN + 10`, and either cap over 90 minutes is refused. The
+  script terminates every memory node it launched on exit.
 - `bash jobs/aws/restore-profile.sh cleanup` terminates anything tagged `kvevac-peer`
   or `kvevac-aws`.
-- It stays in one zone (no cross-AZ fallback, which would change what we measure).
+- Both nodes always share a zone (a cross-AZ tier would change what we measure), but
+  the script searches for one: it walks every zone offering g6e.xlarge in `REGIONS`
+  (default us-east-2, then us-east-1), launching the memory node, asking once for the
+  GPU, and terminating the memory node at once if there is none (~$0.005 a try). It
+  repeats the walk every 5 minutes for `SEARCH_MIN` (60) minutes and skips a region
+  whose on-demand G quota is under 4 vCPUs. (23 Dec: the first launch only ever asked
+  us-east-1c, because the memory node had already pinned the zone.)
 - vLLM is pinned to `VLLM_SPEC=vllm==0.31.0` (override if needed).
 
 Results land in `~/kvevac-runs/restore-profile/latest/results/`:
@@ -159,12 +165,12 @@ TTFT ≈ 5.5 s vs 9.1 s, about 1.6× in favour of restore. The crossover would d
 
 > In my spot-resilient-serving checkout, pull main (it has `jobs/aws/restore-profile.sh`
 > and the restore-profile modules in `kvevac/vllm_plugin/`). First
-> run the local checks: `python -m pytest -q tests/test_restore_profile*.py` and
+> run the local checks: `python3 -m pytest -q tests/test_restore_profile*.py` and
 > `DRY=1 DRY_OUT=/tmp/peer.sh bash jobs/aws/restore-profile.sh`. Then, with my AWS
-> credentials, run `AWS_REGION=us-east-1 bash jobs/aws/restore-profile.sh` in the
-> foreground (use `AWS_REGION=us-east-2` if us-east-1 has no on-demand L40S). It
+> credentials, run `bash jobs/aws/restore-profile.sh` in the foreground (it searches
+> us-east-2 and us-east-1 for an on-demand L40S for up to an hour). It
 > launches one r7i.xlarge memory node and one on-demand g6e.xlarge, takes about 45
-> minutes, and should cost about $1.3 (hard caps: 55 min GPU, 80 min memory node,
+> minutes, and should cost about $1.3 (hard caps: 55 min GPU, 65 min memory node,
 > ≈ $2.1). If it stops early or the session drops, run
 > `bash jobs/aws/restore-profile.sh cleanup` and confirm nothing tagged `kvevac-peer`
 > or `kvevac-aws` is still running. When it finishes, show me the table it prints and
