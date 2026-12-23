@@ -255,6 +255,25 @@ def exp_remote_replica() -> list[Setting]:
     return settings
 
 
+def exp_notice_regimes() -> list[Setting]:
+    """Provider notice regimes x shared-store write budget, replicas on a store tier.
+
+    W=0 is GCP Spot's default (no dedicated notice; up to 30 s best-effort shutdown),
+    30 s is Azure's minimum and GCP's shutdown window, 120 s is AWS and GCP's opt-in
+    notice. Asks how much protection each notice buys once write-behind is limited.
+    """
+    store = LINKS["object-store"]
+    settings = []
+    for budget in (None, 83e6, 25e6):
+        fleet = FleetConfig(replica_tokens=4_000_000, replica_restore_link=store,
+                            replication_bytes_per_s=budget)
+        name = "unlimited" if budget is None else f"{budget / 1e6:.0f} MB/s"
+        for notice in (0, 30, 120):
+            settings.append(Setting(f"store replicas, {name}, W={notice:g}s",
+                                    notice_s=notice, fleet=fleet))
+    return settings
+
+
 def exp_interference() -> list[Setting]:
     """How much would receiver-side slowdown from evacuation traffic erode the benefit?"""
     return [Setting(f"ingress slowdown {int(100 * f)}%, W=120s",
@@ -292,6 +311,8 @@ EXPERIMENTS = {
     "partial": (exp_partial, (Policy.RECOMPUTE, Policy.EVACUATE, Policy.HYBRID)),
     "equal_memory": (exp_equal_memory, None),
     "remote_replica": (exp_remote_replica,
+                       (Policy.RECOMPUTE, Policy.EVACUATE, Policy.REPLICATE, Policy.HYBRID)),
+    "notice_regimes": (exp_notice_regimes,
                        (Policy.RECOMPUTE, Policy.EVACUATE, Policy.REPLICATE, Policy.HYBRID)),
     "interference": (exp_interference, (Policy.RECOMPUTE, Policy.EVACUATE, Policy.HYBRID)),
     "backpressure": (exp_backpressure,

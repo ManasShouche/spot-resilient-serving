@@ -79,6 +79,8 @@ Paper draft: [PDF](docs/paper/main.pdf) · [LaTeX](docs/paper/main.tex) · [Mark
 | [calibration.md](docs/calibration.md), [phase2-results.md](docs/phase2-results.md) | L40S calibration and the spot-notice measurement (M, C) |
 | [phase3-design.md](docs/phase3-design.md), [phase3-results.md](docs/phase3-results.md) | Plugin design and GPU results, including the planner sweep (M) |
 | [returnpred-results.md](docs/returnpred-results.md) | Learned return prediction (C) |
+| [field-update-2026-12.md](docs/field-update-2026-12.md) | Related work posted Oct–Dec 2026 and what it changes |
+| [notice-regimes.md](docs/notice-regimes.md) | First look: 0 / 30 / 120 s notices vs. limited write-behind (S) |
 
 ## Running it
 
