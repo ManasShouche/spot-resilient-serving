@@ -7,8 +7,12 @@ Coding agents and other multi-turn LLM workloads keep tens of thousands of token
 cache per session alive *between* turns. When a spot GPU node is reclaimed, that cache is
 lost silently. No request fails, but the next turn of every session on that node pays a
 full re-prefill. Existing fault-tolerance work protects in-flight requests, and agent KV
-systems protect idle sessions against eviction on a healthy node. Neither covers this
-case.
+systems protect idle sessions against eviction on a healthy node. The closest work is
+concurrent and still unmerged: a Mooncake RFC (#5681, November 2026) moves a departing
+*store* node's hottest objects to peers during its shutdown grace period, spot reclaim
+included, and an SGLang proposal (#57723) drains idle-session KV to surviving workers.
+This project studies the serving node's idle agent sessions, measures the mechanism on
+real GPUs, and asks when it pays off.
 
 EC2 gives about two minutes' notice before a reclaim. This project treats that notice as
 a budget. A planner decides which session caches to move, and where, given the
@@ -96,6 +100,8 @@ built from `results/` by `scripts/build_viz.py`; it also works opened straight f
 | [returnpred-results.md](docs/returnpred-results.md) | Learned return prediction (C) |
 | [field-update-2026-12.md](docs/field-update-2026-12.md) | Related work posted Oct–Dec 2026 and what it changes |
 | [notice-regimes.md](docs/notice-regimes.md) | First look: 0 / 30 / 120 s notices vs. limited write-behind (S) |
+| [drain-collapse.md](docs/drain-collapse.md) | Does a drain push survivors into prefix-cache collapse, and does moving KV prevent it? (S; no) |
+| [restore-profile-plan.md](docs/restore-profile-plan.md) | Planned profile of the slow restore path (not yet run) |
 
 ## Running it
 
