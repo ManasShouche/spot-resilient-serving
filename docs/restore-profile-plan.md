@@ -157,9 +157,8 @@ TTFT ≈ 5.5 s vs 9.1 s, about 1.6× in favour of restore. The crossover would d
 
 ## 5. To launch it (paste into the Mac session)
 
-> In my spot-resilient-serving checkout, pull the branch with the restore-profile
-> changes (`jobs/aws/restore-profile.sh`, `jobs/aws/restore-profile-job.sh`,
-> `kvevac/vllm_plugin/{profiled,restore_profile,restore_bench,restore_run}.py`). First
+> In my spot-resilient-serving checkout, pull main (it has `jobs/aws/restore-profile.sh`
+> and the restore-profile modules in `kvevac/vllm_plugin/`). First
 > run the local checks: `python -m pytest -q tests/test_restore_profile*.py` and
 > `DRY=1 DRY_OUT=/tmp/peer.sh bash jobs/aws/restore-profile.sh`. Then, with my AWS
 > credentials, run `AWS_REGION=us-east-1 bash jobs/aws/restore-profile.sh` in the
